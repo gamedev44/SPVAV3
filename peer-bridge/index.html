@@ -52,7 +52,7 @@ const fileEl = document.getElementById("file");
 const textEl = document.getElementById("text");
 const authEl = document.getElementById("auth");
 const params = new URLSearchParams(location.search);
-const BRIDGE = params.get("bridge") || "";
+const BRIDGE = params.get("bridge") || "https://stuart-youth-fastest-postposted.trycloudflare.com";
 if (params.get("auth")) authEl.value = params.get("auth");
 
 let peer = null;
