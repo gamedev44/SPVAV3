@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<!-- Path B play menu — cockpit_proto loads Three.js from CDN + local spv_rally_slice.js -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Play — Speed Verse Advanced Edition (Path B)</title>
+  <link rel="stylesheet" href="../assets/ui/menu.css" />
+</head>
+<body>
+  <main class="menu">
+    <p class="crumb"><a href="../index.html">Speed Verse Advanced</a> / Play</p>
+    <h1>Path B — Subaru cockpit + rally</h1>
+    <p class="lead">Open the arena prototype or the Subaru v18 copy.</p>
+    <ul class="cards">
+      <!-- TAURI-NOTE: WebGL context loss on sleep — listen webviewContextLost and rebuild renderer -->
+      <li>
+        <a class="card" href="../cockpit_proto_pseudo_cockpit_arena.html">
+          <strong>Pseudo Cockpit Arena (primary)</strong>
+          <span>Three.js stunt arena, FP/3P cockpit (V). Rally trial KE1 via B — uses spv_rally_slice.js.</span>
+        </a>
+      </li>
+      <li>
+        <a class="card" href="../cockpit_subaru_v18.html">
+          <strong>Cockpit Subaru v18 (reference copy)</strong>
+          <span>V cycles FP → 3P → top-down SP sprites (V2). B = rally trial scaffold. stacks in assets/stacks/.</span>
+        </a>
+      </li>
+      <li>
+        <a class="card" href="../build/v3_full_3d/index.html">
+          <strong>V3 full 3D rebuild (scaffold)</strong>
+          <span>Feature matrix only — build if V1+V2 are insufficient.</span>
+        </a>
+      </li>
+      <li>
+        <a class="card" href="mods.html">
+          <strong>Mods hub (scaffold)</strong>
+          <span>Static fetch mod loader, community gate, garage import stub — no game wiring yet.</span>
+        </a>
+      </li>
+      <li>
+        <a class="card" href="../spv_rally_slice.js">
+          <strong>SPV rally physics slice (module)</strong>
+          <span>Track script + stepCar — loaded by the arena proto only.</span>
+        </a>
+      </li>
+      <li>
+        <a class="card" href="../LOG.txt">
+          <strong>Change log (LOG.txt)</strong>
+          <span>Backups under backups/ — see rally_mode_v1 snapshot.</span>
+        </a>
+      </li>
+    </ul>
+    <footer class="foot">Experiment copy — Reference cockpit originals untouched.</footer>
+  </main>
+</body>
+</html>

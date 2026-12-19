@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "note": "Static hosting: mod folder names for fetch()-based loader.",
+  "mods": [
+    "example_official_scaffold",
+    "example_community_garage_scaffold"
+  ]
+}

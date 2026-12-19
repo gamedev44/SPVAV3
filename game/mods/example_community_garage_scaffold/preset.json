@@ -1,0 +1,5 @@
+{
+  "builder": "pixel_garage_community",
+  "schema": 1,
+  "params": { "note": "Session import only on static hosting" }
+}

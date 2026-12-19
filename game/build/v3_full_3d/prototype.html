@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>SPV V3 prototype — V18 playground + proc car + voxel maps</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #07090d; }
+  iframe { width: 100%; height: 100%; border: 0; }
+  .note {
+    position: fixed; bottom: 8px; left: 8px; z-index: 9;
+    font: 11px system-ui, sans-serif; color: #64748b; pointer-events: none;
+    max-width: 28rem; line-height: 1.35;
+  }
+</style>
+<!--
+  Control / physics / input source of truth:
+  ../../cockpit_subaru_v18.html (full V18 playground, unmodified bindings).
+  This page only adds ?v3=1 (proc car, voxel landscape, pixel pass).
+-->
+<iframe src="../../cockpit_subaru_v18.html?v3=1&v3render=full3d" title="SPV V3 true 3D — Subaru V18 playground"></iframe>
+<p class="note">Controls, physics, rally, top-down zoom, and optional mouse aim (calibrator panel) are inherited from cockpit_subaru_v18.html. See LANDSCAPE_WORKFLOW.md for painted maps.</p>

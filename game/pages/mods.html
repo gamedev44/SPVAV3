@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<!-- Mod hub stub — static fetch only (Path B). No arena/cockpit HTML changes. -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Mods — Path B (scaffold)</title>
+  <link rel="stylesheet" href="../assets/ui/menu.css" />
+  <style>
+    .panel { padding: 14px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; margin-bottom: 12px; }
+    .warn { color: #ffd23f; font-size: .88rem; }
+    label { display: flex; gap: 8px; align-items: center; margin: 10px 0; cursor: pointer; }
+    input[type="file"] { font-size: .85rem; color: var(--mute); }
+    #mod-list { font-size: .88rem; color: var(--mute); margin: 8px 0 0; padding-left: 1.1em; }
+    button { background: var(--hot); border: 0; color: #16110c; font-weight: 700; padding: 8px 14px; border-radius: 4px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main class="menu">
+    <p class="crumb"><a href="../index.html">Speed Verse Advanced</a> / <a href="home.html">Play</a> / Mods</p>
+    <h1>Mods (scaffold)</h1>
+    <p class="lead">Pure static site — <code>fetch('../mods/...')</code> only. Proc disk cache is Tauri-only.</p>
+    <section class="panel">
+      <p class="warn">Enable <strong>community / custom mode</strong> for UGC garage imports (memory-only on Pages).</p>
+      <label><input type="checkbox" id="community-mode" /> Non-official / custom content</label>
+      <input type="file" id="preset-file" accept=".json,application/json" disabled />
+      <p id="import-status" style="font-size:.85rem;color:var(--mute);margin:8px 0 0;"></p>
+    </section>
+    <section class="panel">
+      <button type="button" id="discover-btn">Discover mods</button>
+      <ul id="mod-list"></ul>
+    </section>
+  </main>
+  <script src="../modules/mod_loader.js"></script>
+  <script>
+    (function () {
+      var cb = document.getElementById('community-mode');
+      var file = document.getElementById('preset-file');
+      var status = document.getElementById('import-status');
+      var list = document.getElementById('mod-list');
+      cb.addEventListener('change', function () {
+        SPVModLoader.setCommunityMode(cb.checked);
+        file.disabled = !cb.checked;
+      });
+      file.addEventListener('change', async function () {
+        var f = file.files && file.files[0];
+        if (!f) return;
+        try {
+          var res = SPVModLoader.importGaragePresetFromObject(JSON.parse(await f.text()), { name: f.name });
+          status.textContent = res.ok ? 'Imported (stub)' : res.reason;
+        } catch (e) { status.textContent = e.message; }
+      });
+      async function runDiscover() {
+        list.innerHTML = '';
+        SPVModLoader.configure({ manifestUrl: '../mods/manifest.json', modsRoot: '../mods/' });
+        var out = await SPVModLoader.discover();
+        if (!out.ok) {
+          list.innerHTML = '<li>Manifest fetch failed — use local HTTP server for static test.</li>';
+          return;
+        }
+        SPVModLoader.listMods({ includeInactive: true }).forEach(function (m) {
+          var li = document.createElement('li');
+          li.textContent = m.name + ' [' + m.origin + '/' + m.kind + ']';
+          list.appendChild(li);
+        });
+      }
+      document.getElementById('discover-btn').addEventListener('click', runDiscover);
+      runDiscover();
+    })();
+  </script>
+</body>
+</html>

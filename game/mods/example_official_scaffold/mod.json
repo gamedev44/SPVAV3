@@ -1,0 +1,9 @@
+{
+  "id": "example_official_stage",
+  "name": "Example Official Stage (scaffold)",
+  "version": "0.0.0",
+  "origin": "official",
+  "kind": "track",
+  "requires_community_mode": false,
+  "entry": "content/stage_stub.json"
+}

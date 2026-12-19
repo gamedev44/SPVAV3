@@ -1,0 +1,470 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>V3 Pixel Garage — procedural car builder</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0f1424; color: #e2e8f0; font-family: system-ui, sans-serif; }
+  #layout { display: grid; grid-template-columns: 1fr 320px; height: 100%; }
+  #viewport { position: relative; min-height: 0; min-width: 0; width: 100%; height: 100%; }
+  canvas { display: block; width: 100%; height: 100%; position: absolute; inset: 0; }
+  #panel { overflow-y: auto; padding: 12px; border-left: 1px solid #2a3148; background: #151729; }
+  h1 { font-size: 14px; margin: 0 0 10px; }
+  label { font-size: 11px; color: #94a3b8; display: block; margin-bottom: 4px; }
+  select, input[type=text], button { width: 100%; margin-bottom: 8px; padding: 6px 8px; border-radius: 6px; border: 1px solid #3b4568; background: #1e233a; color: #e2e8f0; font-size: 12px; }
+  button { cursor: pointer; }
+  button.primary { background: #0284c7; border-color: #38bdf8; font-weight: 600; }
+  button.active { outline: 2px solid #38bdf8; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .section { margin: 12px 0; padding-top: 8px; border-top: 1px solid #2a3148; }
+  .preset { text-align: left; }
+  .slider-row { margin-bottom: 8px; }
+  .slider-row span { font-size: 10px; color: #38bdf8; float: right; }
+  input[type=range] { width: 100%; }
+  input[type=color] { width: 100%; height: 32px; padding: 0; border: none; }
+  #load-input { display: none; }
+  #status { font-size: 11px; color: #4ade80; min-height: 1.2em; }
+  #sel-part { font-size: 11px; color: #94a3b8; margin: 0 0 6px; min-height: 1.2em; }
+  #part-list { list-style: none; margin: 0 0 8px; padding: 0; max-height: 140px; overflow-y: auto; font-size: 10px; }
+  #part-list li { padding: 4px 6px; cursor: pointer; border-radius: 4px; margin-bottom: 2px; background: #1e233a; }
+  #part-list li.on { outline: 1px solid #38bdf8; }
+  #part-list li:hover { background: #2a3148; }
+</style>
+<div id="layout">
+  <div id="viewport"><canvas id="canvas"></canvas></div>
+  <div id="panel">
+    <h1>V3 Pixel Garage</h1>
+    <div id="status"></div>
+    <label>Configuration name</label>
+    <input id="cfg-name" type="text" placeholder="My WRC build" />
+    <div class="row">
+      <button type="button" class="primary" id="btn-save">Save JSON</button>
+      <button type="button" id="btn-load">Load JSON</button>
+    </div>
+    <input id="load-input" type="file" accept=".json,.spv-car.json,application/json" />
+
+    <div class="section">
+      <label>Base model</label>
+      <select id="preset-select">
+        <option value="wrcHatch">WRC Modern Hatchback (hatchback)</option>
+        <option value="groupB">Group B Widebody Rally</option>
+        <option value="wedgeCoupe">Classic Wedge Rally Coupe</option>
+        <option value="dakarRaid">Dakar / Safari Raid</option>
+        <option value="f1GP">Formula 1 GP</option>
+      </select>
+      <button type="button" id="btn-cutaway">X-ray cutaway</button>
+      <button type="button" id="btn-reset-view">Reset camera</button>
+      <label>Steer drive mode</label>
+      <select id="steer-drive-mode">
+        <option value="front">Front-wheel steer</option>
+        <option value="rear">Rear-wheel steer</option>
+        <option value="four">Four-wheel steer</option>
+      </select>
+    </div>
+
+    <div class="section">
+      <label>Livery preset</label>
+      <select id="livery-select"></select>
+      <label>Primary</label>
+      <input id="col-primary" type="color" />
+      <div class="row">
+        <div><label>Secondary</label><input id="col-secondary" type="color" /></div>
+        <div><label>Accent</label><input id="col-accent" type="color" /></div>
+      </div>
+    </div>
+
+    <div class="section">
+      <label>Scene editor</label>
+      <div class="row">
+        <button type="button" id="btn-mode-move">Move (G)</button>
+        <button type="button" id="btn-mode-rot">Rotate (R)</button>
+      </div>
+      <div class="row">
+        <button type="button" id="btn-mode-scale">Scale (T)</button>
+        <button type="button" id="btn-dup">Duplicate (Ctrl+D)</button>
+      </div>
+      <div class="row">
+        <button type="button" id="btn-undo">Undo (Ctrl+Z)</button>
+        <button type="button" id="btn-redo">Redo (Ctrl+Y)</button>
+      </div>
+      <p id="sel-part">No part selected</p>
+      <button type="button" id="btn-remove">Remove part (Del)</button>
+      <label>Parts in scene</label>
+      <ul id="part-list"></ul>
+      <button type="button" id="btn-fly">Fly camera (F)</button>
+      <button type="button" id="btn-space">Gizmo: World</button>
+      <label>Steer test (IK)</label>
+      <input id="steer-test" type="range" min="-1" max="1" step="0.02" value="0" />
+      <label>Selected part color</label>
+      <input id="col-part" type="color" value="#facc15" disabled />
+    </div>
+
+    <div class="section" id="geom-sliders"></div>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/TransformControls.js"></script>
+<script src="modules/v3_rigid_part_groups.js"></script>
+<script src="modules/v3_pixel_garage_builder.js?v=20261218q"></script>
+<script src="modules/v3_car_catalog.js"></script>
+<script src="modules/v3_garage_part_editor.js?v=20261218d"></script>
+<script>
+(function () {
+  const statusEl = document.getElementById('status');
+  const setStatus = (m) => { statusEl.textContent = m || ''; };
+
+  if (!window.SPVPixelGarageBuilder || !window.SPVPixelGarageCatalog) {
+    document.body.innerHTML = '<p style="padding:1rem;color:#f87171">Missing modules/v3_pixel_garage_builder.js or v3_car_catalog.js (check server path on :8768).</p>';
+    return;
+  }
+
+  const garage = SPVPixelGarageBuilder.factory(THREE);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x151729);
+  const canvas = document.getElementById('canvas');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+  if (!renderer.getContext()) {
+    setStatus('WebGL unavailable — enable hardware acceleration.');
+    return;
+  }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.localClippingEnabled = true;
+  SPVPixelGarageBuilder.installViewportShadowRig(THREE, scene, renderer);
+
+  const CAM_DEFAULT = { yaw: 0.55, pitch: 0.35, dist: 6.2 };
+  let sceneEditor = null;
+
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 80);
+  function remesh() { sceneEditor && sceneEditor.remeshScene(); }
+  function resetView() { sceneEditor && sceneEditor.resetCamera(); }
+  function resize() {
+    const el = document.getElementById('viewport');
+    const w = Math.max(1, el.clientWidth);
+    const h = Math.max(1, el.clientHeight);
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener('resize', resize);
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => resize()).observe(document.getElementById('viewport'));
+  }
+
+  function syncUIFromState() {
+    const s = garage.state;
+    document.getElementById('preset-select').value = s.archetype || 'wrcHatch';
+    document.getElementById('livery-select').value = s.livery || 'classicRed';
+    document.getElementById('col-primary').value = s.primaryColor;
+    document.getElementById('col-secondary').value = s.secondaryColor;
+    document.getElementById('col-accent').value = s.accentColor;
+    document.getElementById('btn-cutaway').classList.toggle('active', !!s.cutaway);
+    const sdm = document.getElementById('steer-drive-mode');
+    if (sdm) sdm.value = s.steerDriveMode || 'front';
+    garage.normalizeBodyDims(s);
+    const linkEl = document.getElementById('body-dims-linked');
+    if (linkEl) linkEl.checked = s.bodyDimsLinked !== false;
+    function syncSliders(defs) {
+      defs.forEach((def) => {
+        const inp = document.getElementById('sl-' + def.key);
+        const val = document.getElementById('val-' + def.key);
+        if (inp) inp.value = s[def.key];
+        if (val) val.textContent = Number(s[def.key]).toFixed(2);
+      });
+    }
+    syncSliders(garage.BODY_DIM_SLIDER_DEFS);
+    syncSliders(garage.GEOM_SLIDER_DEFS);
+    const arch = s.archetype || 'wrcHatch';
+    const bm = SPVPixelGarageCatalog.BASE_MODEL_REF[arch] || arch;
+    if (!document.getElementById('cfg-name').value) {
+      document.getElementById('cfg-name').placeholder = `e.g. ${bm}_custom`;
+    }
+  }
+
+  async function applyPreset(arch) {
+    const defaultRec = SPVPixelGarageCatalog.fetchArchetypeDefault
+      ? await SPVPixelGarageCatalog.fetchArchetypeDefault(arch)
+      : null;
+    if (defaultRec && sceneEditor) {
+      sceneEditor.loadScene(defaultRec);
+      document.getElementById('cfg-name').value = defaultRec.name || '';
+      syncUIFromState();
+      return;
+    }
+    garage.loadArchetype(arch);
+    const p = garage.PRESETS[arch];
+    const liv = garage.LIVERIES[p.livery];
+    garage.applyBuildState({
+      primaryColor: liv.primary,
+      secondaryColor: liv.secondary,
+      accentColor: liv.accent,
+      cutaway: garage.state.cutaway,
+    });
+    garage.state.partTransforms = {};
+    garage.state.partClones = [];
+    garage.state.removedPartIds = [];
+    remesh();
+    syncUIFromState();
+  }
+
+  const livSel = document.getElementById('livery-select');
+  Object.keys(garage.LIVERIES).forEach((k) => {
+    const o = document.createElement('option');
+    o.value = k;
+    o.textContent = k;
+    livSel.appendChild(o);
+  });
+
+  const geomWrap = document.getElementById('geom-sliders');
+  function pushGeomUndo() {
+    if (sceneEditor && sceneEditor.tools && sceneEditor.tools.pushUndoSnapshot) {
+      sceneEditor.tools.pushUndoSnapshot();
+    }
+  }
+  function setDimSliderUI(key, num) {
+    const inp = document.getElementById('sl-' + key);
+    const val = document.getElementById('val-' + key);
+    if (inp) inp.value = num;
+    if (val) val.textContent = Number(num).toFixed(2);
+  }
+  function applyBodyDimChange(def, rawVal, opts) {
+    const v = parseFloat(rawVal);
+    const s = garage.state;
+    const linked = s.bodyDimsLinked !== false;
+  const tier = def.tier;
+    const axis = def.axis;
+    if (linked && tier === 'lower') {
+      if (axis === 'length') {
+        s.lowerBodyLength = s.upperBodyLength = v;
+        setDimSliderUI('lowerBodyLength', v);
+        setDimSliderUI('upperBodyLength', v);
+      } else {
+        s.lowerBodyWidth = s.upperBodyWidth = v;
+        setDimSliderUI('lowerBodyWidth', v);
+        setDimSliderUI('upperBodyWidth', v);
+      }
+    } else {
+      s[def.key] = v;
+      setDimSliderUI(def.key, v);
+    }
+    garage.normalizeBodyDims(s);
+    if (opts && opts.skipUndo) { /* preset/load */ }
+    remesh();
+    if (sceneEditor && sceneEditor.tools) sceneEditor.tools.refreshPartList();
+  }
+  function addSliderRow(parent, def, onInput) {
+    const row = document.createElement('div');
+    row.className = 'slider-row';
+    row.innerHTML = `<label>${def.label} <span id="val-${def.key}"></span></label>`;
+    const inp = document.createElement('input');
+    inp.type = 'range';
+    inp.id = 'sl-' + def.key;
+    inp.min = def.min;
+    inp.max = def.max;
+    inp.step = def.step;
+    if (def.tier === 'upper') {
+      inp.addEventListener('pointerdown', () => {
+        if (garage.state.bodyDimsLinked !== false) {
+          garage.state.bodyDimsLinked = false;
+          const linkEl = document.getElementById('body-dims-linked');
+          if (linkEl) linkEl.checked = false;
+        }
+      });
+    }
+    inp.addEventListener('input', () => {
+      pushGeomUndo();
+      onInput(def, inp.value);
+    });
+    row.appendChild(inp);
+    parent.appendChild(row);
+  }
+  geomWrap.insertAdjacentHTML('beforeend', '<div class="slider-row"><strong>Body footprint</strong></div>');
+  geomWrap.insertAdjacentHTML('beforeend', '<label class="slider-row"><input type="checkbox" id="body-dims-linked" checked /> Link upper &amp; lower length/width</label>');
+  geomWrap.insertAdjacentHTML('beforeend', '<div class="slider-row"><em>Lower body (chassis / floor)</em></div>');
+  garage.BODY_DIM_SLIDER_DEFS.filter((d) => d.tier === 'lower').forEach((def) => {
+    addSliderRow(geomWrap, def, (d, val) => applyBodyDimChange(d, val));
+  });
+  geomWrap.insertAdjacentHTML('beforeend', '<div class="slider-row"><em>Upper body (cabin / roof — interior follows)</em></div>');
+  garage.BODY_DIM_SLIDER_DEFS.filter((d) => d.tier === 'upper').forEach((def) => {
+    addSliderRow(geomWrap, def, (d, val) => applyBodyDimChange(d, val));
+  });
+  document.getElementById('body-dims-linked').addEventListener('change', (e) => {
+    garage.state.bodyDimsLinked = e.target.checked;
+    if (e.target.checked) {
+      garage.state.upperBodyLength = garage.state.lowerBodyLength;
+      garage.state.upperBodyWidth = garage.state.lowerBodyWidth;
+      garage.normalizeBodyDims(garage.state);
+      syncUIFromState();
+      remesh();
+    }
+  });
+  geomWrap.insertAdjacentHTML('beforeend', '<div class="slider-row"><strong>Other dimensions</strong></div>');
+  garage.GEOM_SLIDER_DEFS.forEach((def) => {
+    addSliderRow(geomWrap, def, (d, val) => {
+      garage.state[d.key] = parseFloat(val);
+      setDimSliderUI(d.key, val);
+      remesh();
+      if (sceneEditor && sceneEditor.tools) sceneEditor.tools.refreshPartList();
+    });
+  });
+
+  document.getElementById('steer-drive-mode').addEventListener('change', (e) => {
+    garage.state.steerDriveMode = e.target.value;
+    remesh();
+    setStatus('Steer mode: ' + e.target.value);
+  });
+
+  document.getElementById('preset-select').addEventListener('change', (e) => {
+    applyPreset(e.target.value).catch(() => setStatus('Failed to load archetype default config'));
+  });
+  livSel.addEventListener('change', (e) => {
+    const liv = garage.LIVERIES[e.target.value];
+    garage.applyBuildState({
+      livery: e.target.value,
+      primaryColor: liv.primary,
+      secondaryColor: liv.secondary,
+      accentColor: liv.accent,
+    });
+    remesh();
+    syncUIFromState();
+  });
+  ['primary', 'secondary', 'accent'].forEach((k) => {
+    document.getElementById('col-' + k).addEventListener('input', (e) => {
+      if (sceneEditor && sceneEditor.tools && sceneEditor.tools.pushUndoSnapshot) {
+        sceneEditor.tools.pushUndoSnapshot();
+      }
+      garage.state[k + 'Color'] = e.target.value;
+      remesh();
+      if (sceneEditor && sceneEditor.tools) sceneEditor.tools.refreshPartList();
+    });
+  });
+  document.getElementById('btn-cutaway').addEventListener('click', () => {
+    garage.toggleCutaway();
+    syncUIFromState();
+  });
+  document.getElementById('btn-reset-view').addEventListener('click', resetView);
+
+  document.getElementById('btn-save').addEventListener('click', () => {
+    const name = document.getElementById('cfg-name').value.trim();
+    if (!name) {
+      setStatus('Enter a configuration name first.');
+      return;
+    }
+    const rec = sceneEditor.saveScene(name);
+    SPVPixelGarageCatalog.downloadJson(rec);
+    setStatus('Saved + downloaded ' + rec.baseModel + ' as ' + rec.name);
+  });
+
+  const loadInput = document.getElementById('load-input');
+  document.getElementById('btn-load').addEventListener('click', () => loadInput.click());
+  loadInput.addEventListener('change', () => {
+    const file = loadInput.files && loadInput.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const rec = SPVPixelGarageCatalog.parseUploadFile(reader.result);
+        sceneEditor.loadScene(rec);
+        document.getElementById('cfg-name').value = rec.name || '';
+        syncUIFromState();
+        setStatus('Loaded ' + (rec.baseModel || rec.archetype || 'car') + ' — ' + rec.name);
+      } catch (err) {
+        setStatus('Load failed: invalid file');
+      }
+      loadInput.value = '';
+    };
+    reader.readAsText(file);
+  });
+
+  sceneEditor = SPVGarageSceneEditor.createSceneEditor({
+    THREE,
+    scene,
+    camera,
+    canvas,
+    garage,
+    catalog: SPVPixelGarageCatalog,
+    setStatus,
+    camDefault: CAM_DEFAULT,
+    partListEl: document.getElementById('part-list'),
+    selectedPartEl: document.getElementById('sel-part'),
+    onFlyModeChange(fly) {
+      document.getElementById('btn-fly').classList.toggle('active', fly);
+    },
+    onHistoryChange(st) {
+      document.getElementById('btn-undo').disabled = !st.canUndo;
+      document.getElementById('btn-redo').disabled = !st.canRedo;
+    },
+    onWingStrutSlidersReset() {
+      syncUIFromState();
+    },
+    onSelect(mesh) {
+      const el = document.getElementById('col-part');
+      if (!el || !mesh || !mesh.userData.v3PartId) {
+        if (el) el.disabled = true;
+        return;
+      }
+      el.disabled = false;
+      const pid = mesh.userData.v3PartId;
+      const c = (garage.state.partColors && garage.state.partColors[pid])
+        || (mesh.material && mesh.material.color ? '#' + mesh.material.color.getHexString() : '#facc15');
+      el.value = c.length === 7 ? c : '#facc15';
+    },
+  });
+
+  window.__spv = { THREE, garage, sceneEditor, scene };
+  const editor = sceneEditor.tools;
+  document.getElementById('steer-test').addEventListener('input', (e) => {
+    garage.state.steerAngle = parseFloat(e.target.value);
+    remesh();
+  });
+  document.getElementById('col-part').addEventListener('input', (e) => {
+    const pid = editor && editor.getSelectedPartId();
+    if (!pid || !garage.setPartColor) return;
+    if (editor.pushUndoSnapshot) editor.pushUndoSnapshot();
+    garage.setPartColor(pid, e.target.value);
+    remesh();
+    if (editor) editor.refreshPartList();
+  });
+  document.getElementById('btn-mode-move').onclick = () => editor && editor.setMode('translate');
+  document.getElementById('btn-mode-rot').onclick = () => editor && editor.setMode('rotate');
+  document.getElementById('btn-mode-scale').onclick = () => editor && editor.setMode('scale');
+  document.getElementById('btn-dup').onclick = () => editor && editor.duplicateSelected();
+  document.getElementById('btn-remove').onclick = () => editor && editor.removeSelected();
+  document.getElementById('btn-undo').onclick = () => editor && editor.undo();
+  document.getElementById('btn-redo').onclick = () => editor && editor.redo();
+  document.getElementById('btn-undo').disabled = true;
+  document.getElementById('btn-redo').disabled = true;
+  document.getElementById('btn-fly').onclick = () => editor && editor.toggleFly();
+  let gizmoWorld = true;
+  document.getElementById('btn-space').onclick = () => {
+    if (!editor) return;
+    gizmoWorld = !gizmoWorld;
+    editor.setSpace(gizmoWorld ? 'world' : 'local');
+    document.getElementById('btn-space').textContent = gizmoWorld ? 'Gizmo: World' : 'Gizmo: Local';
+  };
+
+  (async function boot() {
+    await applyPreset('wrcHatch');
+    const meshAudit = sceneEditor.verifyAllArchetypes();
+    console.info('[V3 Scene Editor] pickable mesh counts per archetype:', meshAudit);
+    if (garage.state.archetype === 'wrcHatch') {
+      await applyPreset('wrcHatch');
+    }
+    requestAnimationFrame(() => {
+      resize();
+      const n = garage.countPickableMeshes(sceneEditor.getSceneRoot());
+      if (editor) editor.refreshPartList();
+      setStatus(`Ready — Hatchback_Base_Start default · Del · Ctrl+Z/Y · ${n} parts.`);
+    });
+  })().catch((err) => {
+    console.error(err);
+    setStatus('Boot failed — check core/Hatchback_Base_Start.spv-car.json is served');
+  });
+
+  canvas.addEventListener('dblclick', resetView);
+
+  (function tick() {
+    requestAnimationFrame(tick);
+    renderer.render(scene, camera);
+  })();
+})();
+</script>
