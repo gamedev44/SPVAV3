@@ -1,0 +1,54 @@
+# OS junk
+.DS_Store
+Thumbs.db
+Desktop.ini
+ehthumbs.db
+
+# Dependencies and local env
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Build artifacts and dumps
+dist/
+out/
+*.map
+*.zip
+*.7z
+*.rar
+*.exe
+*.dll
+*.iso
+*.log
+
+# Runtime watcher and bridge logs
+watch/watch.log
+watch/state.json
+watch/job.json
+watch/heartbeat.txt
+watch/VERIFIED
+peer-bridge/inbox.jsonl
+peer-bridge/outbox.jsonl
+
+# Other editions and local copies — stay on disk, not in this repo
+V18_Claude_Bundle/
+backups/
+game/backups/
+game/assets/cache/
+game/LOG.txt
+game/index.html
+game/cockpit_subaru_v18.html
+game/cockpit_subaru_v18_backup.html
+game/cockpit_proto_pseudo_cockpit_arena.html
+game/V18_HATCH_FIX_PLAN.md
+
+# Junction exposes the V18 bundle; keep only V3 sprite frames
+game/assets/glb_frames/*
+!game/assets/glb_frames/first_person/
+!game/assets/glb_frames/first_person/**
+!game/assets/glb_frames/third_person/
+!game/assets/glb_frames/third_person/**
+!game/assets/glb_frames/top_down/
+!game/assets/glb_frames/top_down/**

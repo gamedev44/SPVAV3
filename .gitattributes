@@ -1,2 +1,18 @@
-# Auto detect text files and perform LF normalization
 * text=auto
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.glb binary
+*.gltf binary
+*.bin binary
+*.mp3 binary
+*.wav binary
+*.ogg binary
+*.zip binary
+*.7z binary
+*.woff binary
+*.woff2 binary
