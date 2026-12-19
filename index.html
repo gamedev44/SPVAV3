@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SPVA Peer Bridge</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font: 16px/1.4 system-ui, sans-serif; background: #111; color: #eee; }
+  main { max-width: 720px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.2rem; margin: 0 0 8px; }
+  #status { color: #9ad; min-height: 1.4em; }
+  #log { height: 50vh; overflow: auto; background: #1b1b1b; border: 1px solid #333; padding: 10px; margin: 12px 0; }
+  .msg { margin: 0 0 8px; white-space: pre-wrap; }
+  .me { color: #cde; }
+  .them { color: #9f9; }
+  form, .row { display: flex; gap: 8px; }
+  input, button, textarea { font: inherit; }
+  input, textarea { flex: 1; background: #222; color: #eee; border: 1px solid #444; padding: 8px; }
+  button { background: #2a4; color: #041; border: 0; padding: 8px 12px; }
+  button.alt { background: #345; color: #def; }
+  button:disabled { opacity: .5; }
+</style>
+</head>
+<body>
+<main>
+  <h1>SPVA Peer Bridge</h1>
+  <div id="status">Connecting to this PC…</div>
+  <div class="row">
+    <input id="peer" autocomplete="off" placeholder="peer id">
+    <button id="connect" type="button">Connect</button>
+  </div>
+  <div id="log"></div>
+  <form id="sendForm">
+    <textarea id="text" rows="2" placeholder="Type a message"></textarea>
+    <button id="send" type="submit" disabled>Send</button>
+    <button id="mic" class="alt" type="button" disabled>Speak</button>
+  </form>
+</main>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const statusEl = document.getElementById("status");
+const logEl = document.getElementById("log");
+const peerInput = document.getElementById("peer");
+const connectBtn = document.getElementById("connect");
+const sendBtn = document.getElementById("send");
+const micBtn = document.getElementById("mic");
+const textEl = document.getElementById("text");
+let peer, conn;
+
+const DEFAULT_PEER = "spva-8181492c3c4f";
+const params = new URLSearchParams(location.search);
+peerInput.value = params.get("peer") || DEFAULT_PEER;
+
+function add(text, cls) {
+  const p = document.createElement("p");
+  p.className = "msg " + cls;
+  p.textContent = text;
+  logEl.appendChild(p);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function setReady(on) {
+  sendBtn.disabled = !on;
+  micBtn.disabled = !on;
+}
+
+function connect() {
+  const id = peerInput.value.trim();
+  if (!id) { statusEl.textContent = "Peer ID required."; return; }
+  if (peer) peer.destroy();
+  statusEl.textContent = "Connecting…";
+  setReady(false);
+  peer = new Peer();
+  peer.on("open", () => {
+    conn = peer.connect(id, { reliable: true });
+    conn.on("open", () => {
+      statusEl.textContent = "Connected to " + id;
+      setReady(true);
+    });
+    conn.on("data", (data) => {
+      const text = typeof data === "string" ? data : (data && data.text) || JSON.stringify(data);
+      add("Agent: " + text, "them");
+    });
+    conn.on("close", () => { statusEl.textContent = "Disconnected."; setReady(false); });
+    conn.on("error", (err) => { statusEl.textContent = "Connection error: " + err; setReady(false); });
+  });
+  peer.on("error", (err) => { statusEl.textContent = "Peer error: " + err.type; setReady(false); });
+}
+
+function sendText(text) {
+  const value = text.trim();
+  if (!value || !conn || !conn.open) return;
+  conn.send({ type: "text", text: value });
+  add("You: " + value, "me");
+}
+
+connectBtn.onclick = connect;
+document.getElementById("sendForm").onsubmit = (e) => {
+  e.preventDefault();
+  sendText(textEl.value);
+  textEl.value = "";
+};
+
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!Speech) micBtn.title = "Voice input is not available in this browser.";
+micBtn.onclick = () => {
+  if (!Speech) { statusEl.textContent = "Voice input is not available in this browser."; return; }
+  const rec = new Speech();
+  rec.lang = "en-US";
+  rec.onresult = (e) => {
+    const said = e.results[0][0].transcript;
+    sendText(said);
+  };
+  rec.onerror = (e) => { statusEl.textContent = "Mic error: " + e.error; };
+  rec.start();
+  statusEl.textContent = "Listening…";
+};
+
+if (peerInput.value) connect();
+</script>
+</body>
+</html>
