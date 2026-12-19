@@ -1,0 +1,7 @@
+{
+  "props": [
+    { "file": "RedMotorcycle.png", "x": 35, "z": -25, "scale": 12 },
+    { "file": "BrownMotorcycle.png", "x": -40, "z": 18, "scale": 12 },
+    { "file": "GreenCar.png", "x": -22, "z": -40, "scale": 14 }
+  ]
+}
