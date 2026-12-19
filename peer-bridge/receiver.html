@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SPVA Peer Receiver</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font: 16px/1.4 system-ui, sans-serif; background: #10140f; color: #e8f0e4; }
+  main { max-width: 820px; margin: 0 auto; padding: 16px; }
+  #peerId { font-size: 1.4rem; letter-spacing: .02em; }
+  #status { color: #9c9; }
+  #log { height: 55vh; overflow: auto; background: #182018; border: 1px solid #345; padding: 10px; margin-top: 12px; }
+  .msg { margin: 0 0 8px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<main>
+  <h1>SPVA Peer Receiver</h1>
+  <div>Peer ID: <strong id="peerId">starting…</strong></div>
+  <div id="status">Opening PeerJS…</div>
+  <div id="log"></div>
+</main>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const statusEl = document.getElementById("status");
+const logEl = document.getElementById("log");
+const peerIdEl = document.getElementById("peerId");
+let conn = null;
+let lastReply = 0;
+
+function add(text) {
+  const p = document.createElement("p");
+  p.className = "msg";
+  p.textContent = text;
+  logEl.appendChild(p);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+async function post(path, body) {
+  await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+
+async function boot() {
+  const info = await fetch("/api/peer").then(r => r.json());
+  peerIdEl.textContent = info.id;
+  const peer = new Peer(info.id);
+  peer.on("open", (id) => { statusEl.textContent = "Waiting for IronWill on " + id; });
+  peer.on("connection", (c) => {
+    conn = c;
+    statusEl.textContent = "Device connected";
+    add("Device connected");
+    c.on("data", async (data) => {
+      const text = typeof data === "string" ? data : (data && data.text) || "";
+      add("IronWill: " + text);
+      await post("/api/inbox", { text, ts: Date.now() });
+    });
+    c.on("close", () => { statusEl.textContent = "Device disconnected"; add("Device disconnected"); });
+  });
+  peer.on("error", (err) => { statusEl.textContent = "Peer error: " + err.type; });
+
+  setInterval(async () => {
+    const replies = await fetch("/api/replies?after=" + lastReply).then(r => r.json());
+    for (const item of replies) {
+      lastReply = Math.max(lastReply, item.id);
+      add("Agent: " + item.text);
+      if (conn && conn.open) conn.send({ type: "text", text: item.text });
+    }
+  }, 700);
+}
+boot().catch((err) => { statusEl.textContent = String(err); });
+</script>
+</body>
+</html>
