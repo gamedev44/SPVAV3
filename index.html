@@ -14,6 +14,7 @@
   .msg { margin: 0 0 8px; white-space: pre-wrap; }
   .me { color: #cde; }
   .them { color: #9f9; }
+  .them a, .me a { display: inline-block; margin-top: 6px; color: #8cf; }
   form, .row { display: flex; gap: 8px; }
   input, button, textarea { font: inherit; }
   input, textarea { flex: 1; background: #222; color: #eee; border: 1px solid #444; padding: 8px; }
@@ -25,99 +26,273 @@
 <body>
 <main>
   <h1>SPVA Peer Bridge</h1>
-  <div id="status">Connecting to this PC…</div>
+  <div id="status">Idle — standby</div>
   <div class="row">
-    <input id="peer" autocomplete="off" placeholder="peer id">
-    <button id="connect" type="button">Connect</button>
+    <input id="auth" autocomplete="off" placeholder="action code">
   </div>
   <div id="log"></div>
   <form id="sendForm">
     <textarea id="text" rows="2" placeholder="Type a message"></textarea>
-    <button id="send" type="submit" disabled>Send</button>
-    <button id="mic" class="alt" type="button" disabled>Speak</button>
+    <button id="send" type="submit">Send</button>
+    <button id="mic" class="alt" type="button">Speak</button>
+    <button id="photo" class="alt" type="button">Photo</button>
+    <input id="file" type="file" accept="image/*" capture="environment" hidden>
   </form>
 </main>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
+const PEER_ID_FALLBACK = "spva-8181492c3c4f";
+let PEER_ID = PEER_ID_FALLBACK;
+const PEER_OPTS = { host: "0.peerjs.com", port: 443, secure: true, debug: 0 };
+const CHUNK = 12000;
 const statusEl = document.getElementById("status");
 const logEl = document.getElementById("log");
-const peerInput = document.getElementById("peer");
-const connectBtn = document.getElementById("connect");
-const sendBtn = document.getElementById("send");
-const micBtn = document.getElementById("mic");
+const photoBtn = document.getElementById("photo");
+const fileEl = document.getElementById("file");
 const textEl = document.getElementById("text");
-let peer, conn;
-
-const DEFAULT_PEER = "spva-8181492c3c4f";
+const authEl = document.getElementById("auth");
 const params = new URLSearchParams(location.search);
-peerInput.value = params.get("peer") || DEFAULT_PEER;
+const BRIDGE = params.get("bridge") || "";
+if (params.get("auth")) authEl.value = params.get("auth");
 
-function add(text, cls) {
+let peer = null;
+let conn = null;
+let replyWait = null;
+const incoming = {};
+
+function authCode() {
+  return (authEl.value || "").trim();
+}
+
+function add(text, cls, download) {
   const p = document.createElement("p");
   p.className = "msg " + cls;
-  p.textContent = text;
+  if (text) p.textContent = text;
+  if (download && download.url) {
+    const a = document.createElement("a");
+    a.href = download.url;
+    a.download = download.name || "image";
+    a.textContent = "Download " + (download.name || "image");
+    p.appendChild(document.createTextNode(text ? " " : ""));
+    p.appendChild(a);
+  }
   logEl.appendChild(p);
   logEl.scrollTop = logEl.scrollHeight;
 }
 
-function setReady(on) {
-  sendBtn.disabled = !on;
-  micBtn.disabled = !on;
+function blobUrl(mime, b64) {
+  const raw = atob(b64);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return URL.createObjectURL(new Blob([bytes], { type: mime || "application/octet-stream" }));
 }
 
-function connect() {
-  const id = peerInput.value.trim();
-  if (!id) { statusEl.textContent = "Peer ID required."; return; }
-  if (peer) peer.destroy();
-  statusEl.textContent = "Connecting…";
-  setReady(false);
-  peer = new Peer();
-  peer.on("open", () => {
-    conn = peer.connect(id, { reliable: true });
-    conn.on("open", () => {
-      statusEl.textContent = "Connected to " + id;
-      setReady(true);
+function setStatus(text) {
+  statusEl.textContent = text;
+}
+
+async function api(path, options) {
+  const res = await fetch(BRIDGE + path, options);
+  if (!res.ok) throw new Error(path + " " + res.status);
+  return res;
+}
+
+function handleData(data) {
+  if (!data || typeof data !== "object") {
+    add("Agent: " + String(data || ""), "them");
+    if (replyWait) replyWait();
+    return;
+  }
+  if (data.type === "image-start") {
+    incoming[data.id] = { mime: data.mime || "image/jpeg", n: data.n || 0, text: data.text || "", name: data.name || "", parts: [] };
+    return;
+  }
+  if (data.type === "image-chunk" && incoming[data.id]) {
+    incoming[data.id].parts[data.i] = data.data || "";
+    return;
+  }
+  if (data.type === "image-end" && incoming[data.id]) {
+    const item = incoming[data.id];
+    delete incoming[data.id];
+    const name = item.name || ("reply-" + data.id + ".jpg");
+    add(item.text ? ("Agent: " + item.text) : "Agent:", "them", { url: blobUrl(item.mime, item.parts.join("")), name });
+    if (replyWait) replyWait();
+    return;
+  }
+  if ((data.type === "file" || data.type === "image") && data.image) {
+    add(data.text ? ("Agent: " + data.text) : "Agent:", "them", { url: blobUrl(data.mime, data.image), name: data.name || "reply.jpg" });
+    if (replyWait) replyWait();
+    return;
+  }
+  if (data.text && data.text !== "channel open") {
+    add("Agent: " + data.text, "them");
+    if (replyWait) replyWait();
+  }
+}
+
+function disconnectPeer() {
+  try { if (conn) conn.close(); } catch (err) {}
+  try { if (peer && !peer.destroyed) peer.destroy(); } catch (err) {}
+  conn = null;
+  peer = null;
+}
+
+function connectPeer() {
+  return new Promise((resolve, reject) => {
+    disconnectPeer();
+    peer = new Peer(PEER_OPTS);
+    const timer = setTimeout(() => reject(new Error("peer timeout")), 15000);
+    peer.on("open", () => {
+      conn = peer.connect(PEER_ID, { reliable: true });
+      const opened = () => {
+        clearTimeout(timer);
+        setStatus("Connected");
+        resolve();
+      };
+      conn.on("open", opened);
+      conn.on("data", handleData);
+      conn.on("close", () => { conn = null; });
+      if (conn.open) opened();
     });
-    conn.on("data", (data) => {
-      const text = typeof data === "string" ? data : (data && data.text) || JSON.stringify(data);
-      add("Agent: " + text, "them");
+    peer.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
     });
-    conn.on("close", () => { statusEl.textContent = "Disconnected."; setReady(false); });
-    conn.on("error", (err) => { statusEl.textContent = "Connection error: " + err; setReady(false); });
   });
-  peer.on("error", (err) => { statusEl.textContent = "Peer error: " + err.type; setReady(false); });
 }
 
-function sendText(text) {
-  const value = text.trim();
-  if (!value || !conn || !conn.open) return;
-  conn.send({ type: "text", text: value });
-  add("You: " + value, "me");
+async function waitReady() {
+  const deadline = Date.now() + 20000;
+  while (Date.now() < deadline) {
+    const state = await (await api("/api/standby")).json();
+    if (state.id) PEER_ID = state.id;
+    if (state.alive) return state;
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  throw new Error("bridge peer not ready");
 }
 
-connectBtn.onclick = connect;
-document.getElementById("sendForm").onsubmit = (e) => {
+async function waitReply(afterId) {
+  const channelReply = new Promise((resolve) => { replyWait = resolve; });
+  const pollReply = (async () => {
+    const deadline = Date.now() + 20000;
+    while (Date.now() < deadline) {
+      const rows = await (await api("/api/replies?after=" + afterId)).json();
+      if (rows.length) return rows[rows.length - 1];
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    return null;
+  })();
+  const winner = await Promise.race([
+    channelReply.then(() => "channel"),
+    pollReply
+  ]);
+  replyWait = null;
+  if (winner && winner !== "channel") {
+    const item = winner;
+    if (item.imageUrl) {
+      add(item.text ? ("Agent: " + item.text) : "Agent:", "them", {
+        url: BRIDGE + item.imageUrl + "?auth=" + encodeURIComponent(authCode() || "2552"),
+        name: (item.imageUrl.split("/").pop() || "reply.jpg")
+      });
+    } else if (item.text) {
+      add("Agent: " + item.text, "them");
+    }
+  }
+}
+
+async function exchange(payload, label) {
+  setStatus("Connecting…");
+  const headers = { "Content-Type": "application/json" };
+  let path = "/api/inbox";
+  if (payload.image) {
+    if (!authCode()) throw new Error("action code required");
+    headers["X-Bridge-Auth"] = authCode();
+    path += "?auth=" + encodeURIComponent(authCode());
+  }
+  const replies = await (await api("/api/replies?after=0")).json();
+  const afterId = replies.length ? replies[replies.length - 1].id : 0;
+  await api("/api/wake", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  await api(path, { method: "POST", headers, body: JSON.stringify(payload) });
+  add(label, "me");
+  try {
+    await waitReady();
+    await connectPeer();
+    await waitReply(afterId);
+  } catch (err) {
+    await waitReply(afterId);
+  }
+  disconnectPeer();
+  try { await api("/api/sleep", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); } catch (err) {}
+  setStatus("Idle — standby");
+}
+
+document.getElementById("sendForm").onsubmit = async (e) => {
   e.preventDefault();
-  sendText(textEl.value);
+  const value = textEl.value.trim();
+  if (!value) return;
   textEl.value = "";
+  try { await exchange({ text: value }, "You: " + value); }
+  catch (err) { setStatus("Send failed: " + err.message); disconnectPeer(); }
 };
+
+photoBtn.onclick = () => fileEl.click();
+fileEl.onchange = async () => {
+  const file = fileEl.files && fileEl.files[0];
+  fileEl.value = "";
+  if (!file) return;
+  try {
+    const packed = await fileToJpeg(file);
+    await exchange({ text: file.name || "photo", image: packed.image, mime: packed.mime }, "You sent " + (file.name || "photo"));
+  } catch (err) {
+    setStatus("Photo failed: " + err.message);
+    disconnectPeer();
+  }
+};
+
+async function fileToJpeg(file) {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bmp.width * scale));
+  canvas.height = Math.max(1, Math.round(bmp.height * scale));
+  canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82));
+  const buf = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return { image: btoa(binary), mime: "image/jpeg" };
+}
 
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
-if (!Speech) micBtn.title = "Voice input is not available in this browser.";
-micBtn.onclick = () => {
-  if (!Speech) { statusEl.textContent = "Voice input is not available in this browser."; return; }
+document.getElementById("mic").onclick = () => {
+  if (!Speech) { setStatus("Voice input is not available in this browser."); return; }
   const rec = new Speech();
   rec.lang = "en-US";
-  rec.onresult = (e) => {
+  rec.onresult = async (e) => {
     const said = e.results[0][0].transcript;
-    sendText(said);
+    try { await exchange({ text: said }, "You: " + said); }
+    catch (err) { setStatus("Send failed: " + err.message); }
   };
-  rec.onerror = (e) => { statusEl.textContent = "Mic error: " + e.error; };
+  rec.onerror = (e) => { setStatus("Mic error: " + e.error); };
   rec.start();
-  statusEl.textContent = "Listening…";
+  setStatus("Listening…");
 };
 
-if (peerInput.value) connect();
+async function refreshIdle() {
+  if (statusEl.textContent.startsWith("Connecting") || statusEl.textContent === "Connected" || statusEl.textContent === "Listening…") return;
+  try {
+    const state = await (await api("/api/standby")).json();
+    if (state.id) PEER_ID = state.id;
+    setStatus(state.mode === "live" ? "Connected" : "Idle — standby");
+  } catch (err) {
+    setStatus("Idle — bridge unreachable");
+  }
+}
+
+refreshIdle();
+setInterval(refreshIdle, 2500);
 </script>
 </body>
 </html>

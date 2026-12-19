@@ -31,6 +31,8 @@ watch/heartbeat.txt
 watch/VERIFIED
 peer-bridge/inbox.jsonl
 peer-bridge/outbox.jsonl
+peer-bridge/inbox-images/
+peer-bridge/outbox-images/
 
 # Other editions and local copies — stay on disk, not in this repo
 V18_Claude_Bundle/

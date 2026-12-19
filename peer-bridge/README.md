@@ -1,20 +1,14 @@
 # SPVA peer bridge
 
-Phone messaging to this PC over PeerJS. No Tailscale and no app install.
+Phone messaging to this PC over PeerJS WebRTC. The free cloud broker at 0.peerjs.com needs no API key. Signaling only. Text and photo files travel on the data channel. The phone page reads the stable peer ID from `peer.json`.
 
 ## Phone
 
-1. Keep this PC awake, with `python peer-bridge/bridge.py` running and `receiver.html` open on this machine.
-2. On the phone, open the GitHub Pages URL in any mobile browser:
-
-   `https://gamedev44.github.io/SPVAV3/`
-
-3. The page auto-connects to peer ID `spva-8181492c3c4f`.
-4. Type a message and tap Send, or tap Speak and talk.
-5. Messages land in `peer-bridge/inbox.jsonl` and at `http://127.0.0.1:8791/api/inbox`.
-6. A reply posted to `http://127.0.0.1:8791/api/reply` appears on the phone.
-
-Open `index.html` on the phone. Do not open `receiver.html` on the phone. That page must stay on this PC, because only one device can own the peer ID.
+1. Keep this PC awake with `python peer-bridge/bridge.py` running. That process holds peer ID `spva-8181492c3c4f`.
+2. Open `https://gamedev44.github.io/SPVAV3/` on the phone and leave the tab open like an SMS thread.
+3. Wait for **Live channel open**. The page reconnects on its own after sleep or a network change.
+4. Type or speak to send text. Enter action code `2552` before Photo or any action request.
+5. Agent image replies appear as download links. Incoming phone photos are saved under `peer-bridge/inbox-images`.
 
 ## This PC
 
@@ -22,4 +16,4 @@ Open `index.html` on the phone. Do not open `receiver.html` on the phone. That p
 python peer-bridge/bridge.py
 ```
 
-Then open `http://127.0.0.1:8791/receiver.html`.
+Inbox text and image paths land in `peer-bridge/inbox.jsonl` and `peer-bridge/inbox-images`. Post replies to `http://127.0.0.1:8791/api/reply`. Channel state is at `http://127.0.0.1:8791/api/channel`.

@@ -11,6 +11,7 @@
   #status { color: #9c9; }
   #log { height: 55vh; overflow: auto; background: #182018; border: 1px solid #345; padding: 10px; margin-top: 12px; }
   .msg { margin: 0 0 8px; white-space: pre-wrap; }
+  a { color: #8cf; }
 </style>
 </head>
 <body>
@@ -22,11 +23,19 @@
 </main>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
+const ACTION_CODE = "2552";
+const CHUNK = 12000;
 const statusEl = document.getElementById("status");
 const logEl = document.getElementById("log");
 const peerIdEl = document.getElementById("peerId");
+let peer = null;
 let conn = null;
 let lastReply = 0;
+let retryTimer = 0;
+let retryWait = 5000;
+const incoming = {};
+window.__peerAlive = false;
+window.__channelOpen = false;
 
 function add(text) {
   const p = document.createElement("p");
@@ -37,35 +46,181 @@ function add(text) {
 }
 
 async function post(path, body) {
-  await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const join = path.includes("?") ? "&" : "?";
+  const res = await fetch(path + join + "auth=" + ACTION_CODE, { method: "POST", headers: { "Content-Type": "application/json", "X-Bridge-Auth": ACTION_CODE }, body: JSON.stringify(body) });
+  return res.json();
+}
+
+function sendRaw(payload) {
+  if (conn) conn.send(payload);
+}
+
+function sendImage(image, mime, text, name) {
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const n = Math.ceil(image.length / CHUNK) || 1;
+  sendRaw({ type: "image-start", id, mime, n, text: text || "", name: name || "reply.jpg" });
+  for (let i = 0; i < n; i++) {
+    sendRaw({ type: "image-chunk", id, i, data: image.slice(i * CHUNK, (i + 1) * CHUNK) });
+  }
+  sendRaw({ type: "image-end", id });
+}
+
+async function loadReplyImage(item) {
+  if (item.image) return { image: item.image, mime: item.mime || "image/png" };
+  if (!item.imageUrl) return null;
+  const res = await fetch(item.imageUrl + (item.imageUrl.includes("?") ? "&" : "?") + "auth=" + ACTION_CODE);
+  if (!res.ok) return null;
+  const buf = await res.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return { image: btoa(binary), mime: item.mime || res.headers.get("Content-Type") || "image/png" };
+}
+
+async function acceptImage(item) {
+  const image = item.parts.join("");
+  const saved = await post("/api/inbox", { text: item.name || item.text || "", image, mime: item.mime, ts: Date.now() });
+  add("IronWill sent " + (item.name || "photo"));
+  if (saved && saved.path) add("Saved " + saved.path);
+}
+
+async function onData(data) {
+  if (!data || typeof data !== "object") {
+    const text = String(data || "");
+    if (!text) return;
+    add("IronWill: " + text);
+    await post("/api/inbox", { text, ts: Date.now() });
+    return;
+  }
+  if (data.type === "image-start") {
+    if (String(data.auth || "") !== ACTION_CODE) {
+      sendRaw({ type: "text", text: "auth required" });
+      return;
+    }
+    incoming[data.id] = { mime: data.mime || "image/jpeg", n: data.n || 0, text: data.text || "", name: data.name || "photo.jpg", parts: [], auth: data.auth };
+    return;
+  }
+  if (data.type === "image-chunk" && incoming[data.id]) {
+    incoming[data.id].parts[data.i] = data.data || "";
+    return;
+  }
+  if (data.type === "image-end" && incoming[data.id]) {
+    const item = incoming[data.id];
+    delete incoming[data.id];
+    await acceptImage(item);
+    return;
+  }
+  if (data.type === "action") {
+    if (String(data.auth || "") !== ACTION_CODE) {
+      sendRaw({ type: "text", text: "auth required" });
+      return;
+    }
+    await post("/api/action", { action: data.action || data.text || "", text: data.text || "" });
+    add("Action: " + (data.action || data.text || ""));
+    return;
+  }
+  const text = data.text || "";
+  if (!text) return;
+  add("IronWill: " + text);
+  await post("/api/inbox", { text, ts: Date.now() });
+}
+
+async function markOpen(c) {
+  if (conn !== c || window.__channelOpen) return;
+  window.__channelOpen = true;
+  statusEl.textContent = "Live channel open";
+  add("Device connected");
+  try { await post("/api/channel", { open: true, peer: peerIdEl.textContent }); } catch (err) { add(String(err)); }
+  sendRaw({ type: "text", text: "channel open" });
+}
+
+function bindConn(c) {
+  conn = c;
+  window.__channelOpen = false;
+  statusEl.textContent = "Device connecting";
+  c.on("open", () => { markOpen(c).catch((err) => add(String(err))); });
+  c.on("data", (data) => { onData(data).catch((err) => add(String(err))); });
+  c.on("close", async () => {
+    if (conn === c) conn = null;
+    window.__channelOpen = false;
+    statusEl.textContent = "Device disconnected";
+    add("Device disconnected");
+    try { await post("/api/channel", { open: false, peer: peerIdEl.textContent }); } catch (err) {}
+  });
+  if (c.open) markOpen(c).catch((err) => add(String(err)));
+}
+
+function schedulePeerRestart() {
+  if (retryTimer) return;
+  const wait = retryWait;
+  retryWait = Math.min(retryWait * 2, 30000);
+  retryTimer = setTimeout(() => {
+    retryTimer = 0;
+    startPeer();
+  }, wait);
+}
+
+function startPeer() {
+  window.__peerAlive = false;
+  window.__channelOpen = false;
+  if (peer && !peer.destroyed) {
+    try { peer.destroy(); } catch (err) {}
+  }
+  const id = peerIdEl.textContent;
+  peer = new Peer(id, { host: "0.peerjs.com", port: 443, secure: true, debug: 0 });
+  peer.on("open", (opened) => {
+    window.__peerAlive = true;
+    retryWait = 5000;
+    statusEl.textContent = "Waiting for IronWill on " + opened;
+  });
+  peer.on("connection", bindConn);
+  peer.on("disconnected", () => {
+    window.__peerAlive = false;
+    statusEl.textContent = "PeerJS dropped, reconnecting…";
+    try { peer.reconnect(); } catch (err) { schedulePeerRestart(); }
+  });
+  peer.on("close", () => {
+    window.__peerAlive = false;
+    schedulePeerRestart();
+  });
+  peer.on("error", (err) => {
+    statusEl.textContent = "Peer error: " + (err && err.type ? err.type : err);
+    if (err && (err.type === "unavailable-id" || err.type === "network" || err.type === "disconnected")) {
+      schedulePeerRestart();
+    }
+  });
+}
+
+async function pumpReplies() {
+  try {
+    const replies = await fetch("/api/replies?after=" + lastReply).then((r) => r.json());
+    for (const item of replies) {
+      lastReply = Math.max(lastReply, item.id);
+      add("Agent: " + (item.text || (item.imageUrl ? "[image]" : "")));
+      if (!(conn && conn.open)) continue;
+      const packed = await loadReplyImage(item);
+      if (packed) sendImage(packed.image, packed.mime, item.text || "", (item.imageUrl || "").split("/").pop() || "reply.jpg");
+      else sendRaw({ type: "text", text: item.text || "" });
+    }
+  } catch (err) {}
 }
 
 async function boot() {
-  const info = await fetch("/api/peer").then(r => r.json());
+  const info = await fetch("/api/peer").then((r) => r.json());
   peerIdEl.textContent = info.id;
-  const peer = new Peer(info.id);
-  peer.on("open", (id) => { statusEl.textContent = "Waiting for IronWill on " + id; });
-  peer.on("connection", (c) => {
-    conn = c;
-    statusEl.textContent = "Device connected";
-    add("Device connected");
-    c.on("data", async (data) => {
-      const text = typeof data === "string" ? data : (data && data.text) || "";
-      add("IronWill: " + text);
-      await post("/api/inbox", { text, ts: Date.now() });
-    });
-    c.on("close", () => { statusEl.textContent = "Device disconnected"; add("Device disconnected"); });
-  });
-  peer.on("error", (err) => { statusEl.textContent = "Peer error: " + err.type; });
-
-  setInterval(async () => {
-    const replies = await fetch("/api/replies?after=" + lastReply).then(r => r.json());
-    for (const item of replies) {
-      lastReply = Math.max(lastReply, item.id);
-      add("Agent: " + item.text);
-      if (conn && conn.open) conn.send({ type: "text", text: item.text });
-    }
-  }, 700);
+  startPeer();
+  setInterval(pumpReplies, 700);
+  setInterval(() => {
+    if (!peer || peer.destroyed || peer.disconnected) schedulePeerRestart();
+  }, 4000);
+  setInterval(() => {
+    post("/api/channel", {
+      open: !!(conn && (conn.open || window.__channelOpen)),
+      peer: peerIdEl.textContent,
+      status: statusEl.textContent,
+      alive: window.__peerAlive === true
+    }).catch(() => {});
+  }, 1000);
 }
 boot().catch((err) => { statusEl.textContent = String(err); });
 </script>
